@@ -5,6 +5,7 @@
 """
 
 import json
+import random
 from functools import cache
 from pathlib import Path
 
@@ -97,6 +98,31 @@ def search_materials(query: str) -> str:
     except APIError as e:
         return json.dumps({"error": api_error_message(e.code), "results": []}, ensure_ascii=False)
 
+def make_quiz(lecture: int) -> str:
+    """指定した回の用語から1つを選び、確認問題と答えを返す。
+    「第2回の確認問題を出して」のように、復習用の問題を求められたときに使う。
+    """
+    # 1. load_glossary() から lecture が一致する用語を集める
+    items = [item for item in load_glossary() if item.get("lecture") == lecture]
+
+    # 2. 用語がなければエラーで落ちないようにメッセージを返す
+    if not items:
+        return json.dumps(
+            {"error": f"第{lecture}回の用語は見つかりませんでした。"},
+            ensure_ascii=False,
+        )
+
+    # 3. 1つ選ぶ (random.choice)
+    choice = random.choice(items)
+
+    # 4. 問題と答えを文字列で返す (json.dumps など)
+    return json.dumps(
+        {
+            "question": f"「{choice['term']}」の意味は？",
+            "answer": choice["definition"],
+        },
+        ensure_ascii=False,
+    )
 
 def browse_tree(node_id: str | None = None) -> str:
     """目次とページの先頭文を返す。ページIDを指定すると全文を返す。
@@ -126,3 +152,24 @@ def search_graph(query: str) -> str:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
     except APIError as e:
         return json.dumps({"error": api_error_message(e.code)}, ensure_ascii=False)
+
+from datetime import datetime
+from pathlib import Path
+
+LOG_PATH = Path("learning_log.jsonl")
+
+def save_learning_log(topic: str, summary: str) -> str:
+    """学習したトピックと要約をログファイルに保存する。
+    ユーザーが「学習ログに記録して」「今日の学びを保存して」と求めたときに使う。
+    """
+    entry = {
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "topic": topic,
+        "summary": summary,
+    }
+    with LOG_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return json.dumps(
+        {"status": "saved", "path": str(LOG_PATH), "entry": entry},
+        ensure_ascii=False,
+    )
