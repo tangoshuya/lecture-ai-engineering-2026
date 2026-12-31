@@ -29,6 +29,7 @@ from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.google import GoogleProvider
+from pydantic_ai import DeferredToolRequests, DeferredToolResults
 
 from app import tools
 from app.retrieval import run_full_context
@@ -78,10 +79,14 @@ FULL_CONTEXT_PROMPT = "<資料>\n{materials}\n</資料>\n\n質問: {question}"
 
 
 # モデルは実行時に渡す（テストではAPIを呼ばない TestModel に差し替えるため）
-agent = Agent(instructions=INSTRUCTIONS)
-agent.tool_plain(tools.search_materials)
+agent = Agent(
+    instructions=INSTRUCTIONS,
+    output_type=[str, DeferredToolRequests], 
+)
 
-# TODO(第3回 演習): tools.py に make_quiz を作り、ここで登録しよう
+agent.tool_plain(tools.search_materials)
+agent.tool_plain(tools.make_quiz)
+agent.tool_plain(tools.save_learning_log, requires_approval=True)
 
 # 第5回: 使う MCP サーバーの設定ファイル。Claude Desktop や Cursor と同じ "mcpServers" 形式
 MCP_CONFIG = Path(__file__).resolve().parent / "mcp_servers.json"
@@ -215,6 +220,20 @@ def main() -> None:
                 )
             else:
                 result = target.run_sync(args.question, model=build_model())
+
+                while isinstance(result.output, DeferredToolRequests):
+                    results = DeferredToolResults()
+                    for call in result.output.approvals:
+                        print(f"\n[承認確認] ツール '{call.tool_name}' を実行しますか？")
+                        print(f"  引数: {call.args}")
+                        ans = input("実行するなら y / 拒否するなら n: ").strip().lower()
+                        results.approvals[call.tool_call_id] = (ans == "y")
+                    result = target.run_sync(
+                        message_history=result.all_messages(),
+                        deferred_tool_results=results,
+                        model=build_model(),
+                    )
+                    
         except ModelHTTPError as e:
             print(api_error_message(e.status_code, str(e.body)[:200]))
             raise SystemExit(1)
